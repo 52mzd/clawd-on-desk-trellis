@@ -121,7 +121,20 @@ if (globalThis.ClawdSettingsTabMobile) globalThis.ClawdSettingsTabMobile.init(co
 if (globalThis.ClawdSettingsTabTrellis) globalThis.ClawdSettingsTabTrellis.init(core);
 
 core.ops.restoreNavigationState();
+if (window.settingsAPI?.companions) {
+  const refresh = () => globalThis.ClawdSettingsCompanions.refresh(core);
+  window.settingsAPI.onCompanionsChanged(refresh);
+  void refresh();
+}
 function selectRequestedTab(tab) {
+  if (tab === "companions") {
+    core.ops.selectTab("pet", { persist: false });
+    requestAnimationFrame(() => {
+      const field = document.getElementById("companion-name-input");
+      (field || document.querySelector(".companion-master .switch"))?.focus();
+    });
+    return;
+  }
   if (tab === "recap" || tab === "sessions") {
     core.ops.selectTab(tab, { persist: false });
   }
@@ -141,6 +154,20 @@ if (typeof window.addEventListener === "function") {
 
 if (window.settingsAPI && typeof window.settingsAPI.onChanged === "function") {
   window.settingsAPI.onChanged((payload) => core.ops.applyChanges(payload));
+}
+
+if (window.settingsAPI && typeof window.settingsAPI.onQuotaRingProvidersChanged === "function") {
+  window.settingsAPI.onQuotaRingProvidersChanged((providers) => {
+    const tab = core.tabs.sessions;
+    if (tab && typeof tab.applyQuotaRingProviders === "function") tab.applyQuotaRingProviders(providers);
+  });
+}
+
+if (window.settingsAPI && typeof window.settingsAPI.onDeepseekBalanceStatusChanged === "function") {
+  window.settingsAPI.onDeepseekBalanceStatusChanged((status) => {
+    const tab = core.tabs.agents;
+    if (tab && typeof tab.applyDeepseekBalanceStatus === "function") tab.applyDeepseekBalanceStatus(status);
+  });
 }
 
 if (window.settingsAPI && typeof window.settingsAPI.onAgentActivity === "function") {

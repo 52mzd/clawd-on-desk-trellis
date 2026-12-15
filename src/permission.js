@@ -15,6 +15,7 @@ const {
 const { MAC_TOPMOST_LEVEL } = require("./topmost-runtime");
 const { redactSecrets } = require("./secret-redact");
 const path = require("path");
+const { claudeProfileLabelFor } = require("../hooks/claude-config-dirs");
 const http = require("http");
 const crypto = require("crypto");
 const {
@@ -23,7 +24,8 @@ const {
 } = require("../hooks/server-config");
 const { isOpencodeFamilyEntry, getFamilyConfig } = require("../agents/opencode-family");
 const { getAgent } = require("../agents/registry");
-const { isPassiveNotifyEntry } = require("./passive-notify-entry");
+const { isPassiveNotifyEntry, isNativeQuestionNotify } = require("./passive-notify-entry");
+const { DEFAULT_CODEX_PROFILE_ID } = require("./codex-profiles");
 const { isCodexRemoteFallbackSuppressed } = require("./codex-remote-fallback-notice");
 const { validateQuestionAnswers } = require("./agent-question-wire");
 const { reminderHolds } = require("./permission-reminder");
@@ -192,6 +194,16 @@ function shouldSuppressCodexNotifyBubble(ctx) {
 function shouldSuppressCodexUserInputBubble(ctx) {
   const policy = getPolicy(ctx, "notification");
   return !!(ctx.doNotDisturb || !policy.enabled);
+}
+
+// #1326: Claude Desktop's wrap_up question card. Same gates as the Codex notify
+// card, including the per-agent bubble toggle for Claude Code.
+function shouldSuppressClaudeTurnAskBubble(ctx) {
+  const claudeBubblesEnabled =
+    typeof ctx.isAgentPermissionsEnabled !== "function" ||
+    ctx.isAgentPermissionsEnabled("claude-code");
+  const policy = getPolicy(ctx, "notification");
+  return !!(ctx.doNotDisturb || !policy.enabled || !claudeBubblesEnabled);
 }
 
 function shouldSuppressKimiNotifyBubble(ctx) {
@@ -773,6 +785,11 @@ function validateAndRemapIndexedElicitationAnswers(toolInput, indexedAnswers) {
   return { ok: true, answers };
 }
 
+function canFocusNativeQuestion(perm) {
+  return !perm.host && !(perm.isCodexUserInputNotify && perm.codexProfileId
+    && perm.codexProfileId !== DEFAULT_CODEX_PROFILE_ID);
+}
+
 function buildPermissionFocusEntry(perm) {
   if (!perm || typeof perm !== "object") return null;
   const sessionId = String(perm.sessionId || "");
@@ -790,10 +807,14 @@ function buildPermissionFocusEntry(perm) {
   if (perm.model) focusEntry.model = perm.model;
   if (perm.codexOriginator) focusEntry.codexOriginator = perm.codexOriginator;
   if (perm.codexSource) focusEntry.codexSource = perm.codexSource;
+  if (perm.codexProfileId) focusEntry.codexProfileId = perm.codexProfileId;
   if (typeof perm.codexClientEphemeral === "boolean") focusEntry.codexClientEphemeral = perm.codexClientEphemeral;
   // An approval can arrive before the session lifecycle event, so the fallback
-  // entry needs the carrier to remain jumpable to the desktop app window.
-  if (perm.dshCarrier) focusEntry.dshCarrier = perm.dshCarrier;
+  // entry needs the carrier and raw id to raise the app and select the session.
+  if (perm.dshCarrier) {
+    focusEntry.dshCarrier = perm.dshCarrier;
+    if (perm.rawSessionId) focusEntry.rawSessionId = perm.rawSessionId;
+  }
   return focusEntry;
 }
 
@@ -3218,6 +3239,10 @@ function buildPermissionBubblePayload(permEntry) {
   ensureBubblePresentationState(permEntry);
   const sess = ctx.sessions.get(permEntry.sessionId);
   const sessionFolder = sess && sess.cwd ? path.basename(sess.cwd) : null;
+  const sessionProfileLabel = sess && sess.agentId === "claude-code" && !sess.host && !sess.wslDistro
+    && typeof ctx.getClaudeConfigDirs === "function"
+    ? claudeProfileLabelFor(sess.claudeConfigDir || null, ctx.getClaudeConfigDirs())
+    : "";
   const sessionShortId = permEntry.sessionId
     ? String(permEntry.sessionId).slice(-3)
     : null;
@@ -3286,7 +3311,11 @@ function buildPermissionBubblePayload(permEntry) {
     isCodexUserInputNotify: permEntry.isCodexUserInputNotify || false,
     isKiroDesktopNotify: permEntry.isKiroDesktopNotify === true,
     codexUserInputCallId: permEntry.codexUserInputCallId || null,
+    // #1326: Claude Desktop's end-of-turn question box, rendered with the same
+    // read-only native-question card as Codex request_user_input.
+    isClaudeTurnAskNotify: permEntry.isClaudeTurnAskNotify || false,
     isRemote: !!permEntry.host,
+    nativeQuestionFocusUnavailable: isNativeQuestionNotify(permEntry) && !canFocusNativeQuestion(permEntry),
     // Hermes must NOT get the regular go-to-terminal fallback: its opt-in
     // permission gate has no native approval prompt to hand back to. A 204 is
     // converted into a retryable block by the plugin. Clarify elicitation is
@@ -3312,6 +3341,7 @@ function buildPermissionBubblePayload(permEntry) {
     familyAlways: permEntry.familyAlwaysCandidates || [],
     familyPatterns: permEntry.familyPatterns || [],
     sessionFolder,
+    sessionProfileLabel: sessionProfileLabel || null,
     sessionShortId,
   };
 }
@@ -4923,12 +4953,14 @@ function handleBubbleExpanded(event, expanded) {
   // answer must travel over Codex Desktop's private app-server connection.
   // Expanding a copy of the options implies that they are actionable here.
   // Treat any stale/old renderer expansion request as the card's real action:
-  // dismiss it and return to the native Codex UI.
+  // dismiss it and return to the native Codex UI. Claude Desktop's wrap_up
+  // question box (#1326) is read-only for the same reason: a button there sends
+  // the next user message, which Clawd cannot do on the user's behalf.
   if (perm.isKiroDesktopNotify) return false;
-  if (perm.isCodexUserInputNotify) {
+  if (isNativeQuestionNotify(perm)) {
     if (expanded === true) {
       dismissPassiveNotify(perm, "expand-focus");
-      if (!perm.host) {
+      if (canFocusNativeQuestion(perm)) {
         ctx.focusTerminalForSession(perm.sessionId, { fallbackEntry: buildPermissionFocusEntry(perm) });
       }
     }
@@ -5243,9 +5275,11 @@ function handleDecide(event, behavior) {
     }
     return;
   }
-  if (perm.isCodexUserInputNotify) {
+  if (isNativeQuestionNotify(perm)) {
     dismissPassiveNotify(perm, "ipc-decide");
-    if (behavior === "codex-user-input-focus" && !perm.host) {
+    // "codex-user-input-focus" is the renderer's generic native-question focus
+    // action (name kept for compatibility); it covers the Claude card too.
+    if (behavior === "codex-user-input-focus" && canFocusNativeQuestion(perm)) {
       ctx.focusTerminalForSession(perm.sessionId, { fallbackEntry: buildPermissionFocusEntry(perm) });
     }
     return;
@@ -5717,6 +5751,7 @@ function showCodexUserInputBubble({
   host,
   codexOriginator,
   codexSource,
+  codexProfileId,
 }) {
   if (!sessionId || !callId || !Array.isArray(questions) || !questions.length) return false;
   if (shouldSuppressCodexUserInputBubble(ctx)) {
@@ -5763,11 +5798,83 @@ function showCodexUserInputBubble({
     host: host || null,
     codexOriginator: codexOriginator || null,
     codexSource: codexSource || null,
+    ...(codexProfileId ? { codexProfileId } : {}),
     autoExpireTimer: null,
   };
   addPendingPermission(permEntry, "passive-added");
   showPermissionBubble(permEntry);
   permLog(`passive user-input show: agent=codex session=${sessionId} call=${callId}`);
+  return true;
+}
+
+// #1326: Claude Desktop's end-of-turn question box (mcp__ccd_turn__wrap_up).
+// Read-only like request_user_input: the answer is a button in Claude Desktop
+// that sends the next user message, so the card's only action is "dismiss and
+// bring the session's app forward". One card per session, refreshed in place
+// when Claude asks again. Fields arrive already normalized by
+// claude-turn-ask.js (normalizeClaudeTurnAsk).
+function showClaudeTurnAskBubble({
+  sessionId,
+  toolUseId,
+  ask,
+  actions,
+  sourcePid,
+  agentPid,
+  cwd,
+  host,
+}) {
+  if (!sessionId || typeof ask !== "string" || !ask) return false;
+  if (shouldSuppressClaudeTurnAskBubble(ctx)) {
+    const policy = getPolicy(ctx, "notification");
+    permLog(`claude turn-ask suppressed: session=${sessionId} dnd=${ctx.doNotDisturb} notificationEnabled=${policy.enabled}`);
+    return false;
+  }
+  // Reuse the `questions` shape the native-question card already renders: the
+  // ask is the question and the box's button labels are its read-only options.
+  const toolInput = {
+    questions: [{
+      question: ask,
+      options: (Array.isArray(actions) ? actions : []).map((action) => ({ label: action.label })),
+    }],
+  };
+  const existing = findClaudeTurnAskEntry(sessionId);
+  if (existing) {
+    existing.toolInput = toolInput;
+    existing.claudeTurnAskToolUseId = toolUseId || null;
+    existing.createdAt = Date.now();
+    syncPermissionBubbleContent(existing);
+    permLog(`passive turn-ask refresh: agent=claude-code session=${sessionId}`);
+    return true;
+  }
+  const permEntry = {
+    res: null,
+    abortHandler: null,
+    suggestions: [],
+    sessionId,
+    bubble: null,
+    hideTimer: null,
+    toolName: "ClaudeTurnAsk",
+    toolInput,
+    claudeTurnAskToolUseId: toolUseId || null,
+    resolvedSuggestion: null,
+    createdAt: Date.now(),
+    interaction: classifyPermissionInteraction({
+      agentId: "claude-code",
+      eventKind: "native-question",
+      toolName: "ClaudeTurnAsk",
+    }),
+    isElicitation: false,
+    isClaudeTurnAskNotify: true,
+    agentId: "claude-code",
+    sourcePid: sourcePid || null,
+    agentPid: agentPid || null,
+    cwd: cwd || "",
+    host: host || null,
+    autoExpireTimer: null,
+  };
+  addPendingPermission(permEntry, "passive-added");
+  showPermissionBubble(permEntry);
+  permLog(`passive turn-ask show: agent=claude-code session=${sessionId}`);
   return true;
 }
 
@@ -5873,6 +5980,7 @@ function showKimiNotifyBubble({ sessionId, command, toolName, permissionAction, 
 
 function getPassiveNotifyAgentId(permEntry) {
   if (permEntry?.isCodexNotify || permEntry?.isCodexUserInputNotify) return "codex";
+  if (permEntry?.isClaudeTurnAskNotify) return "claude-code";
   if (permEntry?.isKimiNotify) return "kimi-cli";
   return permEntry?.agentId || "unknown";
 }
@@ -5884,6 +5992,15 @@ function findCodexUserInputEntry(sessionId, callId) {
     && permEntry.isCodexUserInputNotify
     && permEntry.sessionId === sessionId
     && permEntry.codexUserInputCallId === callId
+  ) || null;
+}
+
+function findClaudeTurnAskEntry(sessionId) {
+  if (!sessionId) return null;
+  return pendingPermissions.find((permEntry) =>
+    permEntry
+    && permEntry.isClaudeTurnAskNotify
+    && permEntry.sessionId === sessionId
   ) || null;
 }
 
@@ -5938,8 +6055,11 @@ function schedulePassiveNotifyAutoExpire(permEntry, autoCloseMs, now = Date.now(
   // request_user_input is a blocking question, not a transient notification.
   // Keep it visible until Codex records the matching function_call_output (or
   // the user explicitly dismisses/focuses it), even if notification policy is
-  // refreshed while the card is open.
-  if (permEntry.isCodexUserInputNotify || permEntry.isKiroDesktopNotify) return false;
+  // refreshed while the card is open. Claude Desktop's wrap_up question (#1326)
+  // is the same kind of blocking question; it is cleared by the session's next
+  // prompt / tool call / SessionEnd (see claude-turn-ask.js). Kiro reminders are
+  // cleared by the interaction ledger, not by a timer.
+  if (isNativeQuestionNotify(permEntry) || permEntry.isKiroDesktopNotify) return false;
   const remainingMs = computePassiveNotifyRemainingMs(permEntry.createdAt, autoCloseMs, now);
   permLog(
     `passive notify schedule: agent=${getPassiveNotifyAgentId(permEntry)} session=${permEntry.sessionId || "(none)"} autoCloseMs=${autoCloseMs} remainingMs=${remainingMs}`
@@ -5956,7 +6076,7 @@ function schedulePassiveNotifyAutoExpire(permEntry, autoCloseMs, now = Date.now(
 
 function refreshPassiveNotifyAutoClose() {
   const passiveEntries = pendingPermissions.filter(
-    (entry) => isPassiveNotifyEntry(entry) && !entry.isCodexUserInputNotify && !entry.isKiroDesktopNotify
+    (entry) => isPassiveNotifyEntry(entry) && !isNativeQuestionNotify(entry) && !entry.isKiroDesktopNotify
   );
   if (passiveEntries.length === 0) return 0;
   const policy = getPolicy(ctx, "notification");
@@ -6172,6 +6292,16 @@ function clearCodexUserInputBubbles(sessionId, callId, reason = "codex-user-inpu
   return toRemove.length;
 }
 
+function clearClaudeTurnAskBubbles(sessionId, reason = "claude-turn-ask-clear") {
+  const toRemove = pendingPermissions.filter((perm) =>
+    perm
+    && perm.isClaudeTurnAskNotify
+    && (!sessionId || perm.sessionId === sessionId)
+  );
+  for (const perm of toRemove) dismissPassiveNotify(perm, reason);
+  return toRemove.length;
+}
+
 function clearKimiNotifyBubbles(sessionId, reason = sessionId ? "kimi-session-release" : "kimi-global-clear") {
   const hasKimi = pendingPermissions.some(p => p.isKimiNotify);
   if (!hasKimi) return;
@@ -6241,6 +6371,7 @@ return {
   showCodexRemoteFallbackNotice, refreshCodexRemoteFallbackNotice,
   dismissCodexRemoteFallbackNotice, queueCodexRemoteFallbackForEntry,
   showCodexUserInputBubble, clearCodexUserInputBubbles,
+  showClaudeTurnAskBubble, clearClaudeTurnAskBubbles,
   showKimiNotifyBubble, clearKimiNotifyBubbles,
   showKiroDesktopReminder, removeKiroDesktopReminder,
   refreshPassiveNotifyAutoClose,

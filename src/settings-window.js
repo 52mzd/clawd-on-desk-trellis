@@ -120,6 +120,7 @@ function createSettingsWindowRuntime(options = {}) {
   ]);
 
   function normalizeRequestedTab(value) {
+    if (value === "companions") return value; // Section in the Pet tab.
     return typeof value === "string" && ALLOWED_TABS.has(value) ? value : null;
   }
 

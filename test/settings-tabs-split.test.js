@@ -37,6 +37,7 @@ const FROZEN_KEYS = [
   "testReactionsEnabled",
   "soundVolume",
   "lowPowerIdleMode",
+  "deepSleepAnimationOnAc",
   "keepAwakeWhileWorking",
   "showTray",
   "showDock",
@@ -61,6 +62,7 @@ const FROZEN_KEYS = [
   "eyeTrackingEnabled",
   "freeRoam",
   "roamConstrainAxis",
+  "gravity",
   "idleActivities",
   "idleActivityFrequency",
   "keepSizeAcrossDisplays",
@@ -74,6 +76,8 @@ const FROZEN_KEYS = [
   "bubbleFixedCorner",
   "permissionBubblesEnabled",
   "notificationBubbleAutoCloseSeconds",
+  "claudeTurnAskReminder",
+  "claudeTurnAskReminderMinutes",
   "updateBubbleAutoCloseSeconds",
   "sessionStaleMs",
   "workingStaleMs",
@@ -86,6 +90,7 @@ const EXPECTED_KEYS = {
     "textScale",
     "textScaleByDisplay",
     "lowPowerIdleMode",
+    "deepSleepAnimationOnAc",
     "keepAwakeWhileWorking",
     "showTray",
     "showDock",
@@ -102,6 +107,7 @@ const EXPECTED_KEYS = {
     "eyeTrackingEnabled",
     "freeRoam",
     "roamConstrainAxis",
+    "gravity",
     "idleActivities",
     "idleActivityFrequency",
     "fullscreenAutoHide",
@@ -115,6 +121,8 @@ const EXPECTED_KEYS = {
     "hideBubbles",
     "permissionBubblesEnabled",
     "notificationBubbleAutoCloseSeconds",
+    "claudeTurnAskReminder",
+    "claudeTurnAskReminderMinutes",
     "updateBubbleAutoCloseSeconds",
     "bubbleFollowPet",
     "bubbleFollowPreference",
@@ -436,6 +444,7 @@ function makeSnapshot(overrides = {}) {
     showDock: true,
     openAtLogin: false,
     lowPowerIdleMode: false,
+    deepSleepAnimationOnAc: false,
     keepAwakeWhileWorking: false,
     keepSizeAcrossDisplays: true,
     allowEdgePinning: true,
@@ -454,6 +463,8 @@ function makeSnapshot(overrides = {}) {
     permissionBubblesEnabled: true,
     notificationBubbleAutoCloseSeconds: 8,
     updateBubbleAutoCloseSeconds: 12,
+    claudeTurnAskReminder: false,
+    claudeTurnAskReminderMinutes: 5,
     bubbleFollowPet: true,
     bubbleFollowPreference: "auto",
     bubbleFixedCorner: "bottom-right",
@@ -753,7 +764,7 @@ describe("settings tab split", () => {
     assert.deepStrictEqual(sectionTitles(pet), ["大小", "走动与位置", "窗口置顶", "眼睛跟随", "反应"]);
     assert.deepStrictEqual(sectionRowLabels(pet), [
       ["大小", "跨显示器保持大小"],
-      ["空闲时", "移动方式", "活动范围", "出现频率", "允许贴靠屏幕边缘", "关闭极简模式", "全屏时自动隐藏"],
+      ["空闲时", "移动方式", "活动范围", "出现频率", "重力", "允许贴靠屏幕边缘", "拖到侧边时自动收起", "全屏时自动隐藏"],
       ["桌宠保持在最前"],
       ["跟随鼠标光标"],
       ["测试结果动画"],
@@ -767,7 +778,7 @@ describe("settings tab split", () => {
     assert.deepStrictEqual(sectionRowLabels(notifications), [
       ["启用音效", "音量"],
       ["任务完成时闪烁系统托盘图标", "闪烁间隔", "闪烁时长"],
-      ["隐藏气泡", "权限 / 交互气泡", "通知气泡", "更新气泡", "气泡位置", "优先方向", "固定角落"],
+      ["隐藏气泡", "权限 / 交互气泡", "通知气泡", "提醒未回复的 Claude 提问", "提醒等待时间", "更新气泡", "气泡位置", "优先方向", "固定角落"],
     ]);
 
     const sessions = createHarness({ tab: "sessions", snapshot: makeSnapshot({ lang: "zh" }) });
@@ -802,7 +813,7 @@ describe("settings tab split", () => {
     assert.deepStrictEqual(sectionTitles(general), ["界面", "启动与系统"]);
     assert.deepStrictEqual(sectionRowLabels(general), [
       ["语言", "文字大小"],
-      ["开机自启", "在菜单栏显示", "在 Dock 显示", "低功耗 idle", "工作时阻止休眠"],
+      ["开机自启", "在菜单栏显示", "在 Dock 显示", "低功耗 idle", "插电时，深睡也播放动画", "工作时阻止休眠"],
     ]);
   });
 
@@ -892,6 +903,13 @@ describe("settings tab split", () => {
     assert.strictEqual(activeValue(idleBehavior.modeControl.element), "roam");
     pet.apply("allowEdgePinning", false);
     assert.strictEqual(pet.getSwitch("allowEdgePinning").classList.contains("on"), false);
+    const disableMiniSwitch = pet.getSwitch("disableMiniMode");
+    assert.strictEqual(disableMiniSwitch.classList.contains("on"), true);
+    pet.apply("disableMiniMode", true);
+    assert.strictEqual(pet.getSwitch("disableMiniMode"), disableMiniSwitch);
+    assert.strictEqual(disableMiniSwitch.classList.contains("on"), false);
+    pet.apply("disableMiniMode", false);
+    assert.strictEqual(disableMiniSwitch.classList.contains("on"), true);
     assert.strictEqual(pet.renderCount(), before);
 
     const notifications = createHarness({ tab: "notifications", snapshot: makeSnapshot() });
@@ -900,8 +918,10 @@ describe("settings tab split", () => {
     const soundSwitch = notifications.getSwitch("soundMuted");
     const flashInterval = notifications.core.state.mountedControls.sessionCleanupControls.get("flashIntervalMs");
     const flashDuration = notifications.core.state.mountedControls.sessionCleanupControls.get("flashDurationMs");
+    const reminderMinutes = notifications.core.state.mountedControls.sessionCleanupControls.get("claudeTurnAskReminderMinutes");
     const flashIntervalInput = flashInterval.row.querySelector("input");
     const flashDurationInput = flashDuration.row.querySelector("input");
+    const reminderMinutesInput = reminderMinutes.row.querySelector("input");
     const notificationSeconds = notifications.core.state.mountedControls.bubblePolicyControls
       .get("notificationBubbleAutoCloseSeconds");
     const notificationSecondsInput = notificationSeconds.row.querySelector("input");
@@ -931,6 +951,11 @@ describe("settings tab split", () => {
     assert.strictEqual(currentFlashDurationInput, flashDurationInput);
     assert.ok(notifications.content.contains(flashDurationInput));
     assert.strictEqual(flashDurationInput.value, "4000");
+    notifications.apply("claudeTurnAskReminderMinutes", 12);
+    const currentReminderMinutesInput = findRowInput(notifications, "rowClaudeTurnAskReminderMinutes");
+    assert.strictEqual(currentReminderMinutesInput, reminderMinutesInput);
+    assert.ok(notifications.content.contains(reminderMinutesInput));
+    assert.strictEqual(reminderMinutesInput.value, "12");
     notifications.apply("notificationBubbleAutoCloseSeconds", 5);
     const currentNotificationSecondsInput = findRowInput(notifications, "bubbleNotificationLabel");
     assert.strictEqual(currentNotificationSecondsInput, notificationSecondsInput);
@@ -1020,6 +1045,21 @@ describe("settings tab split", () => {
       const foreign = tab === "general" ? { size: 70 } : { textScale: 1.1 };
       assert.strictEqual(harness.core.tabs[tab].patchInPlace(foreign), false, tab);
     }
+  });
+
+  it("rounds a fractional reminder-minutes entry before committing", async () => {
+    const harness = createHarness({ tab: "notifications", snapshot: makeSnapshot() });
+    const meta = harness.core.state.mountedControls.sessionCleanupControls
+      .get("claudeTurnAskReminderMinutes");
+    const input = meta.row.querySelector("input");
+    input.focus();
+    input.value = "1.9";
+    input.dispatchEvent({ type: "input" });
+    input.dispatchEvent({ type: "blur" });
+    await harness.settle();
+    assert.deepStrictEqual(harness.updateCalls, [
+      { key: "claudeTurnAskReminderMinutes", value: 2 },
+    ]);
   });
 
   it("keeps the flattened linkage rules alive", async () => {
@@ -1887,5 +1927,43 @@ describe("#1275: pet visibility settings", () => {
     h.apply("petAlwaysOnTop", true);
     await h.settle();
     assert.strictEqual(row().querySelector(".row-desc-extra"), null);
+  });
+
+  it("#1421: displays the side-collapse switch positively while storing negated disableMiniMode", async () => {
+    const updates = [];
+    let failNext = false;
+    const h = createHarness({
+      tab: "pet",
+      snapshot: makeSnapshot({ disableMiniMode: false }),
+      settingsAPI: {
+        update: (key, value) => {
+          updates.push({ key, value });
+          if (failNext) return Promise.resolve({ status: "error", message: "save failed" });
+          return Promise.resolve({ status: "ok" });
+        },
+      },
+    });
+    const sw = h.getSwitch("disableMiniMode");
+    assert.strictEqual(sw.classList.contains("on"), true, "enabled by default when disableMiniMode=false");
+
+    sw.click();
+    assert.strictEqual(sw.classList.contains("on"), false, "optimistically flips off immediately");
+    assert.strictEqual(sw.classList.contains("pending"), true);
+    await h.settle();
+    assert.deepStrictEqual(updates, [{ key: "disableMiniMode", value: true }]);
+    h.apply("disableMiniMode", true);
+    assert.strictEqual(sw.classList.contains("on"), false);
+
+    failNext = true;
+    sw.click();
+    assert.strictEqual(sw.classList.contains("on"), true, "optimistically flips on immediately");
+    await h.settle();
+    assert.deepStrictEqual(updates, [
+      { key: "disableMiniMode", value: true },
+      { key: "disableMiniMode", value: false },
+    ]);
+    assert.strictEqual(sw.classList.contains("on"), false, "failed update rolls back to committed off state");
+    assert.strictEqual(sw.classList.contains("pending"), false);
+    assert.strictEqual(h.core.state.transientUiState.generalSwitches.has("disableMiniMode"), false);
   });
 });

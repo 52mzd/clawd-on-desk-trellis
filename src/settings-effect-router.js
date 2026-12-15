@@ -86,6 +86,7 @@ function createSettingsEffectRouter(options = {}) {
   const clearCodexNotifyBubbles = options.clearCodexNotifyBubbles || noop;
   const clearCodexRemoteFallbackNotices = options.clearCodexRemoteFallbackNotices || noop;
   const clearCodexUserInputBubbles = options.clearCodexUserInputBubbles || noop;
+  const clearClaudeTurnAskBubbles = options.clearClaudeTurnAskBubbles || noop;
   const clearKiroDesktopReminderCards = options.clearKiroDesktopReminderCards || noop;
   const resyncKiroDesktopReminderCards = options.resyncKiroDesktopReminderCards || noop;
   const clearKimiNotifyBubbles = options.clearKimiNotifyBubbles || noop;
@@ -102,6 +103,7 @@ function createSettingsEffectRouter(options = {}) {
   const exitMiniMode = options.exitMiniMode || noop;
   const getMiniMode = options.getMiniMode || (() => false);
   const getActiveTheme = options.getActiveTheme || (() => null);
+  const syncActiveThemeAppearance = options.syncActiveThemeAppearance || noop;
   const syncHitWin = options.syncHitWin || noop;
   const refreshIdleVisual = options.refreshIdleVisual || noop;
   const refreshDisplayedVisual = options.refreshDisplayedVisual || noop;
@@ -190,10 +192,21 @@ function createSettingsEffectRouter(options = {}) {
         syncSessionHudVisibility
       );
     }
+    if ("deepSleepAnimationOnAc" in changes) {
+      // The renderer owns the power reading and the pause policy. When its
+      // decision changes the asset (Cloudling's static sleep image), it asks
+      // main to re-send the current state through low-power-visual-refresh.
+      sendToRenderer("deep-sleep-animation-on-ac-change", changes.deepSleepAnimationOnAc === true);
+    }
     if ("petTint" in changes) {
       const activeTheme = getActiveTheme();
       const tintId = getPetTintIdForTheme(changes.petTint, activeTheme && activeTheme._id);
       sendToRenderer("pet-tint-change", resolvePetTintPayload(tintId, activeTheme));
+    }
+    if ("themeAppearance" in changes) {
+      // Prefs are already committed here, so the runtime reads the new value
+      // itself; no appearance argument needs to be threaded through commands.
+      safeCall(logWarn, "Clawd: theme appearance sync failed:", syncActiveThemeAppearance);
     }
     if (
       "petAccessory" in changes
@@ -217,7 +230,8 @@ function createSettingsEffectRouter(options = {}) {
     }
     // Localized display labels live in snapshots. Refresh after mirrors and
     // dictionaries, also coalescing a simultaneous alias change into one send.
-    if ("lang" in changes || "sessionAliases" in changes) {
+    // Claude profile labels come from agents["claude-code"].configDirs.
+    if ("lang" in changes || "sessionAliases" in changes || "agents" in changes) {
       safeCall(
         logWarn,
         "Clawd: session title snapshot broadcast failed:",
@@ -291,6 +305,7 @@ function createSettingsEffectRouter(options = {}) {
       try {
         clearCodexNotifyBubbles(undefined, "settings-policy-disabled");
         clearCodexUserInputBubbles(undefined, undefined, "settings-policy-disabled");
+        clearClaudeTurnAskBubbles(undefined, "settings-policy-disabled");
         clearKimiNotifyBubbles(undefined, "settings-policy-disabled");
       } catch (err) {
         warn(logWarn, "Clawd: clear notification bubbles failed:", err);
@@ -376,6 +391,7 @@ function createSettingsEffectRouter(options = {}) {
       // would leave the transparent window (and its auto-hide hot zone) sized
       // for coins that no longer draw.
       || "quotaRingHiddenProviders" in changes
+      || "quotaRingShownProviders" in changes
     ) {
       try {
         syncSessionHudVisibility();

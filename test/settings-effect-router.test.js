@@ -277,6 +277,22 @@ describe("settings-effect-router", () => {
     ]);
   });
 
+  it("forwards the deep-sleep-on-AC switch to the renderer only", () => {
+    const { calls, emit } = createHarness();
+    emit({ deepSleepAnimationOnAc: true });
+    assert.deepStrictEqual(calls, [
+      ["updateMirrors", { deepSleepAnimationOnAc: true }],
+      ["sendToRenderer", "deep-sleep-animation-on-ac-change", true],
+    ]);
+
+    calls.length = 0;
+    emit({ deepSleepAnimationOnAc: false });
+    assert.deepStrictEqual(calls, [
+      ["updateMirrors", { deepSleepAnimationOnAc: false }],
+      ["sendToRenderer", "deep-sleep-animation-on-ac-change", false],
+    ]);
+  });
+
   it("routes language, session alias, and session HUD effects", () => {
     const { calls, emit } = createHarness();
 
@@ -880,3 +896,41 @@ for (const changes of [
     harness.router.dispose();
   });
 }
+
+describe("issue #1323: theme appearance routing", () => {
+  it("issue #1323: commits route themeAppearance to the appearance sync", () => {
+    const synced = [];
+    const { emit } = createHarness({
+      routerOptions: {
+        syncActiveThemeAppearance: () => synced.push("sync"),
+      },
+    });
+
+    emit({ themeAppearance: { night: "dark" } });
+
+    assert.deepStrictEqual(synced, ["sync"]);
+  });
+
+  it("issue #1323: a throwing appearance sync is contained by safeCall", () => {
+    const { emit, logs } = createHarness({
+      routerOptions: {
+        syncActiveThemeAppearance: () => {
+          throw new Error("sync exploded");
+        },
+      },
+    });
+
+    assert.doesNotThrow(() => emit({ themeAppearance: { night: "light" } }));
+    assert.ok(logs.some((entry) => String(entry[0]).includes("appearance")));
+  });
+});
+
+
+describe("quota ring selection effects", () => {
+  it("remeasures and repositions when manual provider selection changes", () => {
+    const { emit, calls } = createHarness();
+    emit({ quotaRingShownProviders: ["kimiQuota"] });
+    assert.strictEqual(calls.filter(call => call[0] === "syncSessionHudVisibility").length, 1);
+    assert.strictEqual(calls.filter(call => call[0] === "repositionFloatingBubbles").length, 1);
+  });
+});
