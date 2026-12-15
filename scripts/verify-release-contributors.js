@@ -163,6 +163,8 @@ const IDENTITY_OVERRIDES = new Map(Object.entries({
   "inferzhang@tencent.com": "XYZliang",
   "commiyou@gmail.com": "commiyou",
   "mail@richardkramer.de": "richard-kramer",
+  "ypjn@Eastons-MacBook-Air.local": "ypjn",
+  "laryy3198049125@gmail.com": "PGTea",
 }));
 
 for (const [email, handle] of [...IDENTITY_OVERRIDES]) {
