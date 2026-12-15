@@ -1,119 +1,131 @@
-# Trellis Configuration
-# Project-level settings for the Trellis workflow system
+# SpecRune Configuration
+# Project-level settings for the SpecRune workflow system.
 #
-# All values have sensible defaults. Only override what you need.
+# Every value below has a working default. Only uncomment what you need to
+# change — leaving a value commented keeps it tracking the tool's default,
+# which is what you want on upgrades.
 
 #-------------------------------------------------------------------------------
 # Session Recording
 #-------------------------------------------------------------------------------
 
-# Commit message used when auto-committing journal/index changes
-# after running add_session.py
-session_commit_message: "chore: record journal"
+# Commit message used when auto-committing session record / task-archive changes.
+session_commit_message: "chore: record session"
 
-# Maximum lines per journal file before rotating to a new one
+# Legacy (upstream reader compat): max lines per journal file before rotating.
+# SpecRune no longer appends or rotates journal files; kept so upstream readers
+# see the same key set.
 max_journal_lines: 2000
 
 #-------------------------------------------------------------------------------
 # Session Auto-Commit
 #-------------------------------------------------------------------------------
 
-# Auto-commit behavior for session journal + task archive operations.
-# - true (default): scripts auto-stage and auto-commit journal / task changes
-#   after add_session.py / task.py archive runs.
-# - false: scripts do not touch git. Files (journal-*.md, task archive moves)
-#   are still written to disk; you decide whether to git add / commit.
-#
-# Use `false` if your project's .gitignore intentionally excludes `.trellis/`
-# and you want session data kept local-only, or if you prefer to review
-# staged changes manually before each commit.
-#
-# Accepts: true / false / yes / no / 1 / 0 / on / off (case-insensitive).
-#
+# Whether scripts auto-stage and auto-commit session record / task-archive changes.
+#   true  (default): stage + commit after a session record write or a task archive.
+#   false:           write files to disk only; you review and commit yourself.
+# Set to false if .specrune/ is intentionally gitignored in your project.
 # session_auto_commit: true
 
 #-------------------------------------------------------------------------------
-# Task Lifecycle Hooks
+# Monorepo Packages
 #-------------------------------------------------------------------------------
 
-# Shell commands to run after task lifecycle events.
-# Each hook receives TASK_JSON_PATH environment variable pointing to task.json.
-# Hook failures print a warning but do not block the main operation.
-#
-# hooks:
-#   after_create:
-#     - "echo 'Task created'"
-#   after_start:
-#     - "echo 'Task started'"
-#   after_finish:
-#     - "echo 'Task finished'"
-#   after_archive:
-#     - "echo 'Task archived'"
-
-#-------------------------------------------------------------------------------
-# Monorepo / Packages
-#-------------------------------------------------------------------------------
-
-# Declare packages for monorepo projects.
-# Trellis auto-detects workspaces during `trellis init`, but you can also
-# configure them manually here.
+# Declare packages to scope spec injection per package. Omit entirely for a
+# single-repo project — spec files then live directly under .specrune/spec/.
 #
 # packages:
-#   frontend:
-#     path: packages/frontend
-#   backend:
-#     path: packages/backend
-#   docs:
-#     path: docs-site
-#     type: submodule
-#   # For polyrepo / meta-repo layouts (independent .git in each subdir),
-#   # mark the package with `git: true`. The runtime treats it as an
-#   # independent repository for things like git-context display.
-#   webapp:
-#     path: ./webapp
-#     git: true
-
-# Default package used when --package is not specified.
-# default_package: frontend
-
-#-------------------------------------------------------------------------------
-# Default workflow
-#-------------------------------------------------------------------------------
-# Team-shared default workflow for tasks that do not pin one. The id names a
-# variant file in `.trellis/workflows/<id>.md` (populate it with
-# `trellis workflow --save <id>`). This value is committed, so the whole team
-# shares the same default. A per-developer override lives in the gitignored
-# `.developer` file as a `workflow=<id>` line and takes precedence over this.
+#   api:
+#     path: services/api
+#     type: local
+#   web:
+#     path: apps/web
+#     type: local
+#     git: true          # separate git repo (multi-repo layout)
 #
-# Resolution precedence: per-task (task.json `workflow`) > personal
-# (`.developer` `workflow=`) > this `default_workflow` > global
-# `.trellis/workflow.md`.
-#
-# default_workflow: native
+# Which package new tasks belong to by default.
+# default_package: api
+
+# Which packages' specs get injected into sub-agents.
+#   active_task  - follow the active task's package (default)
+#   [api, web]   - an explicit list
+# spec_scope: active_task
 
 #-------------------------------------------------------------------------------
-# Channel worker OOM guard
+# Context Injection Budgets (bytes)
 #-------------------------------------------------------------------------------
-# Default safeguards for `trellis channel spawn` workers. The guard runs
-# at spawn time (cleans expired idle workers, then enforces the live-worker
-# budget) and inside each supervisor (self-terminates a worker that stays
-# continuously idle past `idle_timeout`).
 #
-# Precedence: CLI flag > env var (TRELLIS_CHANNEL_WORKER_IDLE_TIMEOUT /
-# TRELLIS_CHANNEL_MAX_LIVE_WORKERS) > this config > built-in default.
+# Sub-agent context is assembled from the curated jsonl manifests plus the
+# task's prd.md / design.md / implement.md. These caps bound how much of it
+# reaches the model. A single oversized spec file can otherwise consume the
+# entire context and push out everything else — silently, from the model's
+# point of view.
 #
-# `idle_timeout: 0` disables idle cleanup (workers can sit idle forever
-# unless explicitly killed or given `--timeout`).
-# `max_live_workers: 0` disables the spawn-time budget check.
+# max_total_bytes is the whole block: when entries run out of room, the rest
+# still appear as index lines (or as dropped-with-reason in the snapshot), so
+# audit tooling can explain what was left out. Raise it when a task genuinely
+# needs more; lower it only to bound cost for a narrow task. A single dispatch
+# can override it without touching this file: context compile --budget N.
 #
-# `trusted_context_dirs` extends the `--file`/`--jsonl`/`--agent` containment
-# check beyond the worker cwd — useful when `.trellis/tasks` or
-# `.trellis/workspace` is a symlink to an external directory. Realpaths under
-# any listed dir are accepted in addition to cwd.
-# `auto_trust_trellis_symlinks: false` disables the narrow auto-trust of
-# `.trellis/tasks` / `.trellis/workspace` when either is itself a top-level
-# symlink (auto-trust is on by default).
+# context_injection:
+#   max_file_bytes: 24576       # per jsonl-referenced file
+#   max_artifact_bytes: 65536   # per task artifact (prd / design / implement)
+#   max_total_bytes: 131072     # whole block; --budget N overrides per call
+
+#-------------------------------------------------------------------------------
+# Spec Check
+#-------------------------------------------------------------------------------
 #
+# The specs --check gate scans .specrune/spec/**. Auto-fix (specs --fix)
+# repairs mechanically-detectable reference rot (index-ref / path-ref /
+# index-orphan) and commits on its own.
+#
+# spec_check:
+#   auto_commit: true        # false: fix files but never commit (CI: report only)
+
+#-------------------------------------------------------------------------------
+# Per-Turn Breadcrumb
+#-------------------------------------------------------------------------------
+
+# A prompt containing this keyword skips the per-turn workflow-state
+# breadcrumb injection. Set to "" to disable the escape hatch.
+# prompt_injection:
+#   skip_keyword: no-specrune
+
+#-------------------------------------------------------------------------------
+# Lifecycle Hooks
+#-------------------------------------------------------------------------------
+#
+# Commands run from the repo root on task lifecycle events. Hooks are
+# fail-open: a failing hook warns and the lifecycle command continues.
+# Each hook gets TASK_JSON_PATH in its environment.
+#
+# hooks:
+#   after_create:  ["echo created $TASK_JSON_PATH"]
+#   after_start:   []
+#   after_finish:  []
+#   after_archive: []
+
+#-------------------------------------------------------------------------------
+# Dispatch
+#-------------------------------------------------------------------------------
+#
+# How each workflow phase runs. dispatch.mode is the global default:
+#   auto   (default): dispatch a sub-agent that reads the jsonl manifests
+#   inline:           run the phase in the main session, reading specs directly
+#
+# Per-phase keys override the global mode with inline or subagent. Omit them,
+# or set auto, to follow dispatch.mode.
+#
+# Phase 3 (finish / commit / archive) has no dispatch behavior: there is no
+# sub-agent to hand it to, so no finish key exists. Unknown keys here are
+# ignored and reported by specrune doctor as warnings.
+#
+# dispatch:
+#   mode: auto          # auto | inline
+#   research: auto      # auto | inline | subagent
+#   implement: auto
+#   check: auto
 channel:
   worker_guard:
     idle_timeout: 5m

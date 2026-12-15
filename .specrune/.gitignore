@@ -1,37 +1,40 @@
-# Developer identity (local only)
+# Machine-local and personal state. Not for sharing.
+
+# Per-developer identity — read from the main checkout in linked worktrees.
 .developer
 
-# Current task pointer (each dev works on different task)
+# Current-task pointer (each developer works on a different task).
 .current-task
 
-# Session/window scoped runtime state
+# Session-/window-scoped runtime state.
 .runtime/
 
-# Ralph Loop state file
+# Loop state file.
 .ralph-state.json
 
-# Agent runtime files
+# Agent runtime files.
 .agents/
 .agent-log
 .session-id
 
-# Task directory runtime files
+# Task directory runtime files.
 .plan-log
 
-# Atomic update temp files
+# Atomic-write temp files.
 *.tmp
 
-# Update backup directories
+# Update backup directories.
 .backup-*
 
-# Conflict resolution temp files
+# Conflict-resolution temp files.
 *.new
 
-# Python cache
-**/__pycache__/
-**/*.pyc
-
-# SpecRune import 补充（缺失条目）:
+# SpecRune observation data (injection snapshots). Discardable:
+# deleting this directory loses history, never state.
 .state/
+
+# Legacy workspace indexes (per-developer and the workspace overview). No longer
+# generated (逐会话记录取代了它们，见 req:sessions-memory#record-no-index-file)；gitignore 不会解除已跟踪
+# 文件的跟踪，旧仓库由 migrateLegacyWorkspaceIndex 做一次 git rm --cached。
 workspace/index.md
 workspace/*/index.md
