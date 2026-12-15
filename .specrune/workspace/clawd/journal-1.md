@@ -1350,3 +1350,44 @@ fork 的更新链路已指向 52mzd/clawd-on-desk-trellis（v1.2.0-trellis.1.3 �
 ### Next Steps
 
 - macOS runner 连续取消，test.yml 的 macos 任务仍为红；配额恢复后重跑该任务
+
+
+## Session 52: 同步上游 v1.7.0 并发布 v1.7.0-trellis.1.0
+<!-- trellis-session: v=2 fp=533086f0d9374e85 -->
+
+**Date**: 2026-12-15
+**Task**: 同步上游 v1.7.0 并发布 v1.7.0-trellis.1.0
+**Branch**: `main`
+
+### Summary
+
+先收尾 SpecRune 从 v0.8.3 到 v0.14.0 的模板升级（session 记录改由 sessions/ 承载，.gitattributes 的 journal merge 规则随之删除），再合并上游 v1.6.0 与 v1.7.0 之间的 305 个提交（11 处冲突，保留 fork 发布仓库、pre-release 版本、Trellis 面板与动态版本契约；体积阈值改用上游 trackedMedia 语义）。修掉合并引入的三处回归（profile-chip 裸字号、CodeBuddy 测试缺 Trellis 全局、updater 回退用例断言）并全量测试通过。CI 的 validate-release 暴露 v1.7.0 区间 7 处贡献者缺口，补齐映射与 CONTRIBUTORS 后重生成贡献墙。macOS runner 仍排队后被取消，改为本地 ad-hoc 构建 mac 包，Linux/Windows 走 attach-release-artifacts 转传，校验 sha256 后发布 v1.7.0-trellis.1.0 并标记 latest。
+
+### Main Changes
+
+- SpecRune 升级 v0.8.3 → v0.14.0，验证 get_context/task 脚本可用
+- 合并 origin/main 305 提交，冲突按 fork 值/上游新增并存裁决
+- 修 session-hud profile-chip 裸 10px、codebuddy 测试沙箱、updater 503/403 回退断言
+- 补 v1.7.0 区间 2 个匿名身份映射与 6 位新贡献者，重生成 README 贡献墙
+- 新增 release note v1.7.0-trellis.1.0 并放行 .gitignore
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `dd508678` | chore(sync): 合并上游 v1.7.0（Remote SSH 跳板机、多 Claude 配置、会议模式） |
+
+### Testing
+
+- [OK] npm test：17698 用例 17594 pass / 0 fail / 104 skip
+- [OK] npm run verify:release：版本契约 + 20 位外部贡献者通过
+- [OK] CI：validate-release / windows / linux 全绿；macOS runner 排队后被取消（同 v1.5.0 那次）
+- [OK] 发布 13 个资产，mac 包 sha256 与本地构建逐项一致
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- macOS runner 连续两版被取消，test.yml 的 macos 任务仍红；配额恢复后重跑
